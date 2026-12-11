@@ -50,6 +50,7 @@ func _init() -> void:
 					break
 		var g: int = a.get("g", -1)
 		traccia.store_line("#%d cap%d g%d [%s] %s" % [k, main.m.s["capitolo"], g, a.get("tipo", ""), a.get("testo", "")])
+		traccia.store_line("@%d %d %s" % [k, scelta, str(a.get("opzioni", [])[scelta].get("t", "")) if a.get("opzioni", []).size() > scelta else ""])
 		if g == 0:
 			var ops: Array = a.get("opzioni", [])
 			for q in ops.size():

@@ -56,6 +56,39 @@ var mano_box: HBoxContainer
 var mano_titolo: Label
 var banner: PanelContainer
 var zoom_layer: Control
+var zone := {}
+var cont_mappa: Control
+var scelte_scroll: ScrollContainer            # zone dell'interfaccia che la guida può evidenziare
+var misuratore: RichTextLabel   # misura l'altezza dei testi per dividerli in pagine
+
+# regolamento
+var reg_velo: Control
+var reg_cap := -1
+var reg_pag := 0
+var reg_colonne := []
+
+# partita guidata
+var guida_attiva := false
+var guida_script := false
+var guida_intro := -1
+var guida_blocco := false
+var guida_testo := ""
+var guida_zone := []
+var guida_pagine := []
+var guida_pag := 0
+var guida_cons := -1
+var guida_dev := false
+var guida_log := 0
+var guida_viste := {}
+var guida_fine := false
+var guida_box: VBoxContainer
+var guida_rt: RichTextLabel
+var guida_pag_lbl: Label
+var guida_bt_ind: Button
+var guida_bt_av: Button
+var guida_bt_diario: Button
+var guida_cornici := []
+var guida_tempo := 0.0
 var dadi_box: PanelContainer
 var giocate_box: HBoxContainer
 
@@ -67,6 +100,16 @@ func _ready() -> void:
 	ui.add_child(schermo)
 	net = Rete.new()
 	add_child(net)
+	misuratore = RichTextLabel.new()
+	misuratore.bbcode_enabled = true
+	misuratore.fit_content = true
+	misuratore.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	misuratore.position = Vector2(-6000, 0)
+	misuratore.size = Vector2(300, 10)
+	misuratore.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	misuratore.modulate = Color(1, 1, 1, 0)
+	ui.add_child(misuratore)
+	get_viewport().size_changed.connect(_ridimensionato)
 	mostra_menu()
 
 # ============================================================ mattoni dell'interfaccia
@@ -192,6 +235,8 @@ func _texture_pronta(nome: String, tex: Texture2D) -> void:
 
 func pulisci() -> void:
 	in_partita = false
+	guida_cornici = []
+	reg_velo = null
 	for c in schermo.get_children():
 		c.queue_free()
 	plancia = null
@@ -245,12 +290,14 @@ func _sfondo_menu() -> void:
 
 # ============================================================ menu
 func mostra_menu() -> void:
+	guida_attiva = false
+	guida_box = null
 	pulisci()
 	_sfondo_menu()
 	var v := VBoxContainer.new()
 	v.set_anchors_preset(Control.PRESET_CENTER)
-	v.custom_minimum_size = Vector2(520, 560)
-	v.position = Vector2(-260, -290)
+	v.custom_minimum_size = Vector2(520, 600)
+	v.position = Vector2(-260, -310)
 	v.add_theme_constant_override("separation", 12)
 	schermo.add_child(v)
 	var logo := etichetta("ARCS", F_LOGO, 110, C_ORO_CHIARO)
@@ -263,9 +310,18 @@ func mostra_menu() -> void:
 	v.add_child(sub)
 	v.add_child(Control.new())
 	v.add_child(bottone("NUOVA PARTITA", _menu_nuova, Color(0.25, 0.14, 0.06), 24))
+	v.add_child(bottone("PARTITA GUIDATA", _avvia_guidata, Color(0.22, 0.17, 0.05), 22))
 	v.add_child(bottone("CONTINUA", _menu_continua, Color(0.16, 0.12, 0.08), 22))
 	v.add_child(bottone("GIOCA ONLINE", _menu_online, Color(0.08, 0.16, 0.22), 22))
-	v.add_child(bottone("REGOLE IN BREVE", _menu_regole, Color(0.12, 0.1, 0.14), 20))
+	var rr := HBoxContainer.new()
+	rr.add_theme_constant_override("separation", 10)
+	var b1 := bottone("REGOLAMENTO", func(): _apri_regolamento(-1), Color(0.12, 0.1, 0.14), 20)
+	b1.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rr.add_child(b1)
+	var b2 := bottone("REGOLE IN BREVE", _menu_regole, Color(0.12, 0.1, 0.14), 20)
+	b2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rr.add_child(b2)
+	v.add_child(rr)
 	var nota := etichetta("Versione digitale non ufficiale per uso personale. Arcs è un gioco di Cole Wehrle (Leder Games), edizione italiana MS Edizioni.", F_CORSIVO, 14, C_SPENTO)
 	nota.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	nota.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -378,7 +434,7 @@ func _menu_nuova() -> void:
 	rb.add_child(bottone("INDIETRO", mostra_menu))
 	v.add_child(rb)
 
-func _avvia_locale() -> void:
+func _avvia_locale(seme_forzato := -1) -> void:
 	online = false
 	m = MotoreOrlo.new() if scelta_campagna else Motore.new()
 	var ia_flags := []
@@ -389,6 +445,8 @@ func _avvia_locale() -> void:
 	var seme := int(Time.get_unix_time_from_system() * 1000.0) % 1000000007
 	if OS.get_environment("ARCS_SEME") != "":
 		seme = int(OS.get_environment("ARCS_SEME"))
+	if seme_forzato >= 0:
+		seme = seme_forzato
 	m.nuova_partita({"n": scelta_n, "nomi": scelta_nomi.slice(0, scelta_n), "ia": ia_flags, "leader": scelta_leader,
 		"seme": seme, "prep": scelta_prep, "facile": scelta_facile, "campagna": scelta_campagna})
 	m.s["posti"] = posti.duplicate()
@@ -687,6 +745,7 @@ func _apri_partita() -> void:
 	cont.offset_bottom = -226
 	cont.stretch = true
 	schermo.add_child(cont)
+	cont_mappa = cont
 	vista = SubViewport.new()
 	vista.msaa_3d = Viewport.MSAA_2X
 	vista.handle_input_locally = true
@@ -783,7 +842,13 @@ func _costruisci_hud() -> void:
 	diario.add_theme_font_size_override("normal_font_size", 14)
 	diario.add_theme_font_size_override("bold_font_size", 14)
 	diario.add_theme_color_override("default_color", Color(0.85, 0.82, 0.76))
-	pd.add_child(diario)
+	var pdv := VBoxContainer.new()
+	pd.add_child(pdv)
+	diario.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	if guida_attiva:
+		_costruisci_guida(pdv)
+	pdv.add_child(diario)
+	zone = {"mappa": cont_mappa, "giocatori": sx, "ambizioni": amb_box, "corte": pc, "diario": pd, "alto": top}
 	# in basso: mano e scelte
 	var basso := pannello(Color(0.02, 0.02, 0.05, 0.93))
 	basso.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
@@ -818,6 +883,8 @@ func _costruisci_hud() -> void:
 	var vs := VBoxContainer.new()
 	vs.custom_minimum_size = Vector2(470, 0)
 	hb.add_child(vs)
+	zone["mano"] = vm
+	zone["scelte"] = vs
 	titolo_scelte = testo_lungo("", 17, C_ORO_CHIARO)
 	titolo_scelte.add_theme_font_override("font", F_NERO)
 	vs.add_child(titolo_scelte)
@@ -829,6 +896,7 @@ func _costruisci_hud() -> void:
 	pannello_scelte.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	pannello_scelte.add_theme_constant_override("separation", 3)
 	ss.add_child(pannello_scelte)
+	scelte_scroll = ss
 	# livelli sopra
 	dadi_box = pannello(Color(0.05, 0.03, 0.02, 0.95), C_ORO)
 	dadi_box.set_anchors_preset(Control.PRESET_CENTER_TOP)
@@ -843,6 +911,8 @@ func _costruisci_hud() -> void:
 	zoom_layer.set_anchors_preset(Control.PRESET_FULL_RECT)
 	zoom_layer.visible = false
 	schermo.add_child(zoom_layer)
+	if guida_attiva:
+		_guida_inizia()
 
 func _menu_partita() -> void:
 	var p := pannello(Color(0.03, 0.02, 0.02, 0.97), C_ORO)
@@ -862,9 +932,16 @@ func _menu_partita() -> void:
 			_salva(true)
 			_avviso("Partita salvata.")
 			p.queue_free(), Color(0.12, 0.14, 0.08)))
+	v.add_child(bottone("REGOLAMENTO", func():
+		p.queue_free()
+		_apri_regolamento(-1), Color(0.12, 0.1, 0.14)))
 	v.add_child(bottone("REGOLE IN BREVE", func():
 		p.queue_free()
 		_mostra_regole_partita(), Color(0.12, 0.1, 0.14)))
+	if guida_box != null:
+		v.add_child(bottone("GUIDA: %s" % ("ATTIVA" if guida_attiva else "SPENTA"), func():
+			p.queue_free()
+			_guida_accendi(not guida_attiva), Color(0.2, 0.16, 0.05)))
 	v.add_child(bottone("TORNA AL MENU", func():
 		_salva(true)
 		mostra_menu(), Color(0.25, 0.08, 0.06)))
@@ -897,6 +974,12 @@ func _mostra_regole_partita() -> void:
 func _process(delta: float) -> void:
 	if not in_partita or m == null:
 		return
+	if guida_box != null:
+		_guida_cornici_aggiorna(delta)
+	if is_instance_valid(reg_velo):
+		return
+	if guida_attiva and guida_blocco:
+		return
 	if m.s["fine"]:
 		if mostrata != -2:
 			mostrata = -2
@@ -913,9 +996,11 @@ func _process(delta: float) -> void:
 		if attesa_ia >= pausa:
 			attesa_ia = 0.0
 			_mostra_attesa_ia(g)
-			var k := ia.scegli(m, a)
+			var n_ia: int = m.s["decisioni"]
+			var k := _scelta_ia(a)
 			m.scegli(k)
 			_aggiorna_tutto()
+			_guida_dopo(n_ia)
 			if not online:
 				_salva(false)
 	elif umano(g):
@@ -983,14 +1068,19 @@ func _decidi(i: int) -> void:
 			_avviso("Rete: non riesco a inviare la mossa (" + net.last_error + "). Riprova.")
 			mostrata = -1
 			return
+	var n_dec: int = m.s["decisioni"]
+	if guida_attiva and guida_script and guida_cons >= 0 and i != guida_cons:
+		guida_script = false
+		guida_dev = true
 	m.scegli(i)
 	plancia.evidenzia([])
 	_aggiorna_tutto()
+	_guida_dopo(n_dec)
 	if not online:
 		_salva(false)
 
 func _salva(subito: bool) -> void:
-	if online or m == null:
+	if online or m == null or guida_box != null:
 		return
 	m.s["posti"] = posti.duplicate()
 	var testo := var_to_str(m.s)
@@ -1009,6 +1099,9 @@ func _salva(subito: bool) -> void:
 func _mostra_scelte(a: Dictionary) -> void:
 	for c in pannello_scelte.get_children():
 		c.queue_free()
+	guida_cons = -1
+	if guida_attiva:
+		_guida_per_scelta(a)
 	if a.get("tipo", "") == "draft":
 		_mostra_draft(a)
 	elif a.get("tipo", "") == "destino" and umano(a["g"]):
@@ -1034,8 +1127,18 @@ func _mostra_scelte(a: Dictionary) -> void:
 		elif o.has("amb"):
 			b.icon = load("res://assets/ui/amb_%s.png" % o["amb"])
 			b.add_theme_constant_override("icon_max_width", 28)
+		if guida_cons >= 0:
+			if i == guida_cons:
+				b.add_theme_stylebox_override("normal", stile(Color(0.45, 0.32, 0.06), Color(1.0, 0.92, 0.6), 3, 5))
+				b.add_theme_color_override("font_color", Color(1, 1, 1))
+			else:
+				b.modulate = Color(1, 1, 1, 0.6)
 		pannello_scelte.add_child(b)
+	if guida_cons >= 0 and ops[guida_cons].has("sis"):
+		sis = [ops[guida_cons]["sis"]]
 	plancia.evidenzia(sis)
+	if guida_cons >= 0:
+		_mostra_consigliata.call_deferred()
 	_aggiorna_mano()
 	_aggiorna_corte()
 
@@ -1511,7 +1614,7 @@ func _aggiorna_corte() -> void:
 		var scelte := _scelte_per("corte", k)
 		if not scelte.is_empty():
 			var bordo := pannello(Color(0, 0, 0, 0), C_ORO_CHIARO)
-			bordo.add_theme_stylebox_override("panel", stile(Color(1.0, 0.8, 0.3, 0.25), C_ORO_CHIARO, 3, 4))
+			bordo.add_theme_stylebox_override("panel", stile(Color(1.0, 0.85, 0.3, 0.6), Color(1.0, 0.97, 0.75), 5, 4) if guida_cons >= 0 and guida_cons in scelte else stile(Color(1.0, 0.8, 0.3, 0.25), C_ORO_CHIARO, 3, 4))
 			bordo.add_child(im)
 			v.add_child(bordo)
 		else:
@@ -1667,6 +1770,10 @@ func _aggiorna_mano() -> void:
 		if not scelte.is_empty():
 			var bordo := PanelContainer.new()
 			var st := stile(Color(1.0, 0.8, 0.3, 0.2), C_ORO_CHIARO, 3, 6)
+			if guida_cons >= 0 and guida_cons in scelte:
+				st = stile(Color(1.0, 0.85, 0.3, 0.55), Color(1.0, 0.97, 0.75), 6, 6)
+			elif guida_cons >= 0:
+				st = stile(Color(0, 0, 0, 0), C_ORO * Color(1, 1, 1, 0.5), 2, 6)
 			st.content_margin_left = 3
 			st.content_margin_right = 3
 			st.content_margin_top = 3
@@ -1674,6 +1781,8 @@ func _aggiorna_mano() -> void:
 			bordo.add_theme_stylebox_override("panel", st)
 			bordo.add_child(im)
 			mano_box.add_child(bordo)
+			if guida_cons >= 0 and not guida_cons in scelte:
+				im.modulate = Color(0.6, 0.6, 0.6)
 		else:
 			mano_box.add_child(im)
 		im.gui_input.connect(_clic_mano.bind(c, path))
@@ -1900,3 +2009,478 @@ func _mostra_fine() -> void:
 			DirAccess.remove_absolute(ProjectSettings.globalize_path(SALVA_LOCALE))
 		mostra_menu(), Color(0.3, 0.16, 0.05), 20))
 	v.add_child(bottone("GUARDA IL TAVOLO", p.queue_free))
+
+
+# ============================================================ testi divisi in pagine
+func _rt_testo(fs: int, col := C_TESTO) -> RichTextLabel:
+	var rt := RichTextLabel.new()
+	rt.bbcode_enabled = true
+	rt.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	rt.scroll_active = false
+	rt.add_theme_font_override("normal_font", F_TESTO)
+	rt.add_theme_font_override("bold_font", F_NERO)
+	rt.add_theme_font_override("italics_font", F_CORSIVO)
+	for k in ["normal_font_size", "bold_font_size", "italics_font_size"]:
+		rt.add_theme_font_size_override(k, fs)
+	rt.add_theme_color_override("default_color", col)
+	return rt
+
+func _misura(t: String) -> float:
+	misuratore.text = t
+	return misuratore.get_content_height()
+
+## Divide un testo BBCode in pagine che stanno in larg x alt: per paragrafi, poi per righe, poi per frasi.
+func _impagina(testo: String, larg: float, alt: float, fs: int) -> Array:
+	misuratore.size = Vector2(maxf(larg, 60.0), 10)
+	misuratore.add_theme_font_override("normal_font", F_TESTO)
+	misuratore.add_theme_font_override("bold_font", F_NERO)
+	misuratore.add_theme_font_override("italics_font", F_CORSIVO)
+	for k in ["normal_font_size", "bold_font_size", "italics_font_size"]:
+		misuratore.add_theme_font_size_override(k, fs)
+	var unita := []
+	for par in testo.split("\n\n"):
+		if _misura(par) <= alt:
+			unita.append([par, "\n\n"])
+			continue
+		var righe := par.split("\n")
+		for j in righe.size():
+			var sep := "\n\n" if j == 0 else "\n"
+			if _misura(righe[j]) <= alt:
+				unita.append([righe[j], sep])
+				continue
+			var frasi := righe[j].split(". ")
+			for q in frasi.size():
+				var f: String = frasi[q] + ("." if q < frasi.size() - 1 else "")
+				unita.append([f, sep if q == 0 else " "])
+	var pagine := []
+	var cur := ""
+	for u in unita:
+		if cur == "":
+			cur = u[0]
+			continue
+		var prova: String = cur + u[1] + u[0]
+		if _misura(prova) <= alt:
+			cur = prova
+		else:
+			pagine.append(cur)
+			cur = u[0]
+	if cur != "":
+		pagine.append(cur)
+	if pagine.is_empty():
+		pagine.append("")
+	return pagine
+
+func _ridimensionato() -> void:
+	pass
+
+# ============================================================ regolamento completo
+var reg_c1: RichTextLabel
+var reg_c2: RichTextLabel
+var reg_info: Label
+var reg_bt_prec: Button
+var reg_bt_succ: Button
+
+func _apri_regolamento(cap: int) -> void:
+	if is_instance_valid(reg_velo):
+		reg_velo.queue_free()
+	var velo := ColorRect.new()
+	velo.color = Color(0.015, 0.012, 0.03, 0.97)
+	velo.set_anchors_preset(Control.PRESET_FULL_RECT)
+	velo.mouse_filter = Control.MOUSE_FILTER_STOP
+	schermo.add_child(velo)
+	reg_velo = velo
+	if cap < 0:
+		_reg_indice()
+	else:
+		_reg_capitolo(cap, 0)
+
+func _chiudi_regolamento() -> void:
+	if is_instance_valid(reg_velo):
+		reg_velo.queue_free()
+	reg_velo = null
+	reg_cap = -1
+	mostrata = -1
+
+func _reg_svuota() -> VBoxContainer:
+	for c in reg_velo.get_children():
+		c.queue_free()
+	var box := pannello(Color(0.06, 0.04, 0.025, 0.85), C_ORO * Color(1, 1, 1, 0.6))
+	box.set_anchors_preset(Control.PRESET_FULL_RECT)
+	box.offset_left = 28
+	box.offset_right = -28
+	box.offset_top = 20
+	box.offset_bottom = -20
+	reg_velo.add_child(box)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 10)
+	box.add_child(v)
+	return v
+
+func _reg_indice() -> void:
+	reg_cap = -1
+	var v := _reg_svuota()
+	v.add_child(etichetta("REGOLAMENTO", F_TITOLO, 34, C_ORO_CHIARO))
+	v.add_child(testo_lungo("Le regole complete: il gioco base, Leader e Lore, le carte della Corte e la campagna L'Orlo Infestato. Tocca un capitolo per leggerlo; dentro il capitolo sfogli le pagine con PRECEDENTE e SUCCESSIVA.", 15, C_SPENTO))
+	var cols := HBoxContainer.new()
+	cols.add_theme_constant_override("separation", 16)
+	cols.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	v.add_child(cols)
+	for sez in Regolamento.SEZIONI.size():
+		var c := VBoxContainer.new()
+		c.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		c.custom_minimum_size = Vector2(240, 0)
+		c.add_theme_constant_override("separation", 4)
+		var h := etichetta(Regolamento.SEZIONI[sez], F_TITOLO, 17, C_ORO)
+		h.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		c.add_child(h)
+		for k in Regolamento.CAPITOLI.size():
+			if int(Regolamento.CAPITOLI[k]["sez"]) != sez:
+				continue
+			var b := bottone(str(Regolamento.CAPITOLI[k]["titolo"]), _reg_capitolo.bind(k, 0), Color(0.13, 0.09, 0.05), 15)
+			b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+			b.clip_text = true
+			b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			c.add_child(b)
+		cols.add_child(c)
+	var piede := HBoxContainer.new()
+	piede.alignment = BoxContainer.ALIGNMENT_END
+	piede.add_child(bottone("CHIUDI", _chiudi_regolamento, Color(0.25, 0.08, 0.06), 18))
+	v.add_child(piede)
+
+func _reg_capitolo(cap: int, pag: int, ultima := false) -> void:
+	reg_cap = cap
+	reg_pag = pag
+	var v := _reg_svuota()
+	var c: Dictionary = Regolamento.CAPITOLI[cap]
+	var testa := HBoxContainer.new()
+	testa.add_theme_constant_override("separation", 12)
+	var tit := etichetta(str(c["titolo"]), F_TITOLO, 28, C_ORO_CHIARO)
+	tit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tit.clip_text = true
+	testa.add_child(tit)
+	reg_info = etichetta("", F_CORSIVO, 16, C_SPENTO)
+	testa.add_child(reg_info)
+	v.add_child(testa)
+	v.add_child(etichetta("%s   capitolo %d di %d" % [Regolamento.SEZIONI[int(c["sez"])], cap + 1, Regolamento.CAPITOLI.size()], F_TITOLO, 14, C_ORO))
+	var corpo := HBoxContainer.new()
+	corpo.add_theme_constant_override("separation", 44)
+	corpo.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	v.add_child(corpo)
+	reg_c1 = _rt_testo(21)
+	reg_c2 = _rt_testo(21)
+	for rt in [reg_c1, reg_c2]:
+		rt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		rt.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		corpo.add_child(rt)
+	var piede := HBoxContainer.new()
+	piede.add_theme_constant_override("separation", 10)
+	piede.add_child(bottone("INDICE", _reg_indice, Color(0.12, 0.1, 0.14), 17))
+	var spazio := Control.new()
+	spazio.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	piede.add_child(spazio)
+	reg_bt_prec = bottone("PRECEDENTE", _reg_prec, Color(0.16, 0.12, 0.08), 17)
+	reg_bt_succ = bottone("SUCCESSIVA", _reg_succ, Color(0.3, 0.18, 0.05), 17)
+	piede.add_child(reg_bt_prec)
+	piede.add_child(reg_bt_succ)
+	piede.add_child(bottone("CHIUDI", _chiudi_regolamento, Color(0.25, 0.08, 0.06), 17))
+	v.add_child(piede)
+	reg_ultima = ultima
+	reg_colonne = []
+	reg_c1.resized.connect(func(): call_deferred("_reg_rimpagina"))
+
+var reg_ultima := false
+
+func _reg_rimpagina() -> void:
+	if not is_instance_valid(reg_c1) or reg_c1.size.x < 50 or reg_c1.size.y < 50 or reg_cap < 0:
+		return
+	reg_colonne = _impagina(Regolamento.testo(reg_cap), reg_c1.size.x - 2, reg_c1.size.y - 10, 21)
+	if reg_ultima:
+		reg_pag = int(ceil(reg_colonne.size() / 2.0)) - 1
+		reg_ultima = false
+	_reg_mostra()
+
+func _reg_npag() -> int:
+	return maxi(1, int(ceil(reg_colonne.size() / 2.0)))
+
+func _reg_mostra() -> void:
+	reg_pag = clampi(reg_pag, 0, _reg_npag() - 1)
+	reg_c1.text = reg_colonne[reg_pag * 2] if reg_pag * 2 < reg_colonne.size() else ""
+	reg_c2.text = reg_colonne[reg_pag * 2 + 1] if reg_pag * 2 + 1 < reg_colonne.size() else ""
+	reg_info.text = "pagina %d di %d" % [reg_pag + 1, _reg_npag()]
+	var ultima := reg_pag >= _reg_npag() - 1
+	reg_bt_succ.text = "CAPITOLO SUCCESSIVO" if ultima else "SUCCESSIVA"
+	reg_bt_succ.disabled = ultima and reg_cap >= Regolamento.CAPITOLI.size() - 1
+	reg_bt_prec.text = "CAPITOLO PRECEDENTE" if reg_pag == 0 else "PRECEDENTE"
+	reg_bt_prec.disabled = reg_pag == 0 and reg_cap == 0
+
+func _reg_prec() -> void:
+	if reg_pag > 0:
+		reg_pag -= 1
+		_reg_mostra()
+	elif reg_cap > 0:
+		_reg_capitolo(reg_cap - 1, 0, true)
+
+func _reg_succ() -> void:
+	if reg_pag < _reg_npag() - 1:
+		reg_pag += 1
+		_reg_mostra()
+	elif reg_cap < Regolamento.CAPITOLI.size() - 1:
+		_reg_capitolo(reg_cap + 1, 0)
+
+# ============================================================ partita guidata
+var guida_testa: HBoxContainer
+
+func _avvia_guidata() -> void:
+	var salva := [scelta_n, scelta_umani.duplicate(), scelta_nomi.duplicate(), scelta_leader, scelta_prep, scelta_facile, scelta_campagna]
+	scelta_n = Guida.GIOCATORI
+	scelta_umani = [true, false, false, false]
+	scelta_nomi = ["Tu", "Rivale 1", "Rivale 2", "Rivale 3"]
+	scelta_leader = false
+	scelta_prep = -1
+	scelta_facile = false
+	scelta_campagna = false
+	guida_attiva = true
+	guida_script = true
+	guida_intro = 0
+	guida_blocco = true
+	guida_viste = {}
+	guida_fine = false
+	guida_dev = false
+	guida_log = 0
+	guida_cons = -1
+	_avvia_locale(Guida.SEME)
+	m.s["log_max"] = 100000
+	velocita = 0.6
+	scelta_n = salva[0]
+	scelta_umani = salva[1]
+	scelta_nomi = salva[2]
+	scelta_leader = salva[3]
+	scelta_prep = salva[4]
+	scelta_facile = salva[5]
+	scelta_campagna = salva[6]
+
+func _costruisci_guida(parent: VBoxContainer) -> void:
+	guida_testa = HBoxContainer.new()
+	var tl := etichetta("LA GUIDA", F_TITOLO, 17, C_ORO_CHIARO)
+	tl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	guida_testa.add_child(tl)
+	guida_bt_diario = bottone("DIARIO", func(): _guida_vista(guida_box.visible), Color(0.1, 0.1, 0.14), 13)
+	guida_testa.add_child(guida_bt_diario)
+	parent.add_child(guida_testa)
+	guida_box = VBoxContainer.new()
+	guida_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	guida_box.add_theme_constant_override("separation", 4)
+	parent.add_child(guida_box)
+	guida_rt = _rt_testo(15, Color(0.95, 0.92, 0.85))
+	guida_rt.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	guida_rt.custom_minimum_size = Vector2(240, 120)
+	guida_rt.resized.connect(func(): call_deferred("_guida_impagina"))
+	guida_box.add_child(guida_rt)
+	var piede := HBoxContainer.new()
+	piede.add_theme_constant_override("separation", 6)
+	guida_bt_ind = bottone("INDIETRO", _guida_indietro, Color(0.12, 0.1, 0.08), 13)
+	piede.add_child(guida_bt_ind)
+	guida_pag_lbl = etichetta("", F_CORSIVO, 14, C_SPENTO)
+	guida_pag_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	guida_pag_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	piede.add_child(guida_pag_lbl)
+	guida_bt_av = bottone("AVANTI", _guida_avanti, Color(0.34, 0.22, 0.05), 15)
+	piede.add_child(guida_bt_av)
+	guida_box.add_child(piede)
+
+func _guida_inizia() -> void:
+	var p: Dictionary = Guida.INTRO[0]
+	guida_intro = 0
+	_guida_mostra(p["t"], p["z"], true, p.get("vedi", []))
+
+func _guida_vista(diario_si: bool) -> void:
+	if guida_box == null:
+		return
+	guida_box.visible = not diario_si
+	diario.visible = diario_si
+	guida_bt_diario.text = "GUIDA" if diario_si else "DIARIO"
+
+func _guida_accendi(on: bool) -> void:
+	if guida_box == null:
+		return
+	guida_attiva = on
+	guida_testa.visible = on
+	if on:
+		_guida_vista(false)
+		guida_testo = "La guida è di nuovo attiva: alla prossima scelta ti darà un consiglio."
+		guida_zone = []
+		_guida_impagina()
+	else:
+		guida_blocco = false
+		guida_intro = -1
+		guida_zone = []
+		guida_box.visible = false
+		diario.visible = true
+	mostrata = -1
+
+func _guida_mostra(testo: String, zz: Array, blocca: bool, vedi := []) -> void:
+	guida_testo = testo
+	guida_zone = zz
+	guida_blocco = blocca
+	guida_pag = 0
+	if not vedi.is_empty() and plancia != null:
+		plancia.evidenzia(vedi)
+	_guida_vista(false)
+	_guida_impagina()
+
+func _guida_impagina() -> void:
+	if not is_instance_valid(guida_rt) or guida_rt.size.x < 60 or guida_rt.size.y < 60:
+		return
+	guida_pagine = _impagina(guida_testo, guida_rt.size.x - 4, guida_rt.size.y - 6, 15)
+	guida_pag = clampi(guida_pag, 0, guida_pagine.size() - 1)
+	_guida_pagina()
+
+func _guida_pagina() -> void:
+	var tot := guida_pagine.size()
+	guida_rt.text = guida_pagine[guida_pag] if tot > 0 else ""
+	guida_pag_lbl.text = "%d / %d" % [guida_pag + 1, tot] if tot > 1 else ""
+	guida_bt_ind.visible = tot > 1
+	guida_bt_ind.disabled = guida_pag == 0
+	var ultima := guida_pag >= tot - 1
+	guida_bt_av.text = "CONTINUA" if ultima else "AVANTI"
+	guida_bt_av.visible = not ultima or guida_blocco
+
+func _guida_avanti() -> void:
+	if guida_pag < guida_pagine.size() - 1:
+		guida_pag += 1
+		_guida_pagina()
+	elif guida_blocco:
+		_guida_continua()
+
+func _guida_indietro() -> void:
+	if guida_pag > 0:
+		guida_pag -= 1
+		_guida_pagina()
+
+func _guida_continua() -> void:
+	guida_blocco = false
+	guida_zone = []
+	if plancia != null:
+		plancia.evidenzia([])
+	if guida_intro >= 0:
+		guida_intro += 1
+		if guida_intro < Guida.INTRO.size():
+			var p: Dictionary = Guida.INTRO[guida_intro]
+			_guida_mostra(p["t"], p["z"], true, p.get("vedi", []))
+			return
+		guida_intro = -1
+	mostrata = -1
+
+func _opzione_con(a: Dictionary, prefisso: String) -> int:
+	var ops: Array = a.get("opzioni", [])
+	for i in ops.size():
+		if str(ops[i].get("t", "")).begins_with(prefisso):
+			return i
+	return -1
+
+## Il consiglio per la scelta del giocatore: il passo preparato, oppure la scelta dell'IA con una spiegazione.
+func _guida_per_scelta(a: Dictionary) -> void:
+	var n: int = m.s["decisioni"]
+	var testo := ""
+	var zz := []
+	if guida_script:
+		var ok := false
+		if Guida.PASSI.has(n):
+			var ps: Dictionary = Guida.PASSI[n]
+			if str(a["testo"]).begins_with(ps["q"]):
+				var idx := _opzione_con(a, ps["o"])
+				if idx >= 0:
+					guida_cons = idx
+					testo = ps["t"]
+					zz = ps.get("z", [])
+					ok = true
+		if not ok:
+			guida_script = false
+			testo = Guida.DEVIAZIONE + "\n\n"
+	if not guida_script:
+		guida_cons = ia.scegli(m, a) if a.get("opzioni", []).size() > 1 else 0
+		testo += Guida.consiglio(a, guida_cons)
+	_guida_mostra(testo, zz, false)
+
+## Le scelte dei Rivali: nella partita preparata seguono il copione, poi decide l'IA.
+func _scelta_ia(a: Dictionary) -> int:
+	var n: int = m.s["decisioni"]
+	if guida_box != null and guida_script and Guida.IA_FORZATE.has(n):
+		var idx := _opzione_con(a, Guida.IA_FORZATE[n])
+		if idx >= 0:
+			return idx
+		guida_script = false
+	return ia.scegli(m, a)
+
+## Dopo ogni decisione: commenti preparati, fine del capitolo guidato e note sulle regole.
+func _guida_dopo(n: int) -> void:
+	if not guida_attiva or guida_box == null:
+		return
+	var log: Array = m.s["log"]
+	if guida_log > log.size():
+		guida_log = log.size()
+	if guida_dev:
+		guida_dev = false
+		guida_log = log.size()
+		_guida_mostra(Guida.DEVIAZIONE, [], true)
+		return
+	if guida_script and Guida.NOTE.has(n):
+		var nt: Dictionary = Guida.NOTE[n]
+		guida_log = log.size()
+		_guida_mostra(nt["t"], nt.get("z", []), true, nt.get("vedi", []))
+		return
+	for k in range(guida_log, log.size()):
+		var riga := str(log[k])
+		if riga.find("Fine del capitolo") >= 0 and not guida_fine:
+			guida_fine = true
+			if guida_script:
+				guida_script = false
+				for x in ["sottrae l'iniziativa", "dichiara l'ambizione", "Fine del capitolo"]:
+					guida_viste[x] = true
+				guida_log = log.size()
+				_guida_mostra(Guida.FINE, ["ambizioni", "giocatori"], true)
+				return
+		if not guida_script:
+			for ev in Guida.EVENTI:
+				if not guida_viste.has(ev[0]) and riga.find(ev[0]) >= 0:
+					guida_viste[ev[0]] = true
+					guida_log = k + 1
+					_guida_mostra(ev[1], [], true)
+					return
+	guida_log = log.size()
+
+func _guida_cornici_aggiorna(delta: float) -> void:
+	guida_tempo += delta
+	var zz: Array = guida_zone if guida_attiva and guida_box != null and guida_box.visible and not is_instance_valid(reg_velo) else []
+	while guida_cornici.size() < zz.size():
+		var c := Panel.new()
+		var st := StyleBoxFlat.new()
+		st.bg_color = Color(1.0, 0.85, 0.4, 0.06)
+		st.border_color = Color(1.0, 0.88, 0.5)
+		st.set_border_width_all(4)
+		st.set_corner_radius_all(8)
+		c.add_theme_stylebox_override("panel", st)
+		c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		schermo.add_child(c)
+		guida_cornici.append(c)
+	for i in guida_cornici.size():
+		var c: Control = guida_cornici[i]
+		if not is_instance_valid(c):
+			continue
+		if i < zz.size() and zone.has(zz[i]) and is_instance_valid(zone[zz[i]]):
+			var r: Rect2 = (zone[zz[i]] as Control).get_global_rect().grow(3)
+			c.position = r.position
+			c.size = r.size
+			c.visible = true
+			c.modulate = Color(1, 1, 1, 0.55 + 0.45 * sin(guida_tempo * 4.0))
+		else:
+			c.visible = false
+
+## La scelta consigliata deve essere visibile anche quando le opzioni sono molte.
+func _mostra_consigliata() -> void:
+	await get_tree().process_frame
+	if guida_cons < 0 or not is_instance_valid(scelte_scroll):
+		return
+	var bott := pannello_scelte.get_children().filter(func(c): return c is Button and not c.is_queued_for_deletion())
+	if guida_cons < bott.size():
+		scelte_scroll.ensure_control_visible(bott[guida_cons])
