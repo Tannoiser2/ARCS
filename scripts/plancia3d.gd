@@ -203,50 +203,21 @@ func vista_alto() -> void:
 	centro = Vector3(0, 0, 0)
 	_aggiorna_camera()
 
-## Tocco (iPad): un dito trascina la mappa, due dita pizzicano per lo zoom e ruotano; un tocco breve seleziona.
-var tocchi := {}
-var tocco_mosso := 0.0
+## Tocco (iPad): un dito trascina la mappa, due dita pizzicano per lo zoom, ruotano nello stesso verso delle dita
+## e, salendo o scendendo insieme, inclinano la vista; un tocco breve seleziona.
+## Dopo un gesto a due dita il dito rimasto non sposta la mappa finché non si alzano tutte le dita.
+var tocco := ToccoMappa.new()
 
 func _tocco(ev: InputEvent) -> void:
-	if ev is InputEventScreenTouch:
-		var st := ev as InputEventScreenTouch
-		if st.pressed:
-			tocchi[st.index] = st.position
-			if tocchi.size() == 1:
-				tocco_mosso = 0.0
-		else:
-			var era_unico := tocchi.size() == 1
-			tocchi.erase(st.index)
-			if era_unico and tocco_mosso < 12.0:
-				_clic(st.position)
-			if tocchi.size() > 0:
-				tocco_mosso = 99.0
-	elif ev is InputEventScreenDrag:
-		var sd := ev as InputEventScreenDrag
-		if not tocchi.has(sd.index):
-			tocchi[sd.index] = sd.position
-		var prima: Dictionary = tocchi.duplicate()
-		tocchi[sd.index] = sd.position
-		tocco_mosso += sd.relative.length()
-		if tocchi.size() == 1:
-			if tocco_mosso >= 12.0:
-				_sposta(sd.relative)
-		elif tocchi.size() >= 2:
-			var ks: Array = tocchi.keys()
-			var a0: Vector2 = prima[ks[0]]
-			var b0: Vector2 = prima[ks[1]]
-			var a1: Vector2 = tocchi[ks[0]]
-			var b1: Vector2 = tocchi[ks[1]]
-			var d0 := a0.distance_to(b0)
-			var d1 := a1.distance_to(b1)
-			if d0 > 10.0 and d1 > 10.0:
-				zoom(d0 / d1)
-			var ang := rad_to_deg((b1 - a1).angle() - (b0 - a0).angle())
-			if absf(ang) < 30.0:
-				ruota(-ang, 0.0)
-			# le due dita insieme in su o in giù inclinano la vista
-			var my := ((a1 + b1) - (a0 + b0)).y * 0.5
-			ruota(0.0, my * 0.15)
+	var g := tocco.evento(ev)
+	if g.is_empty():
+		return
+	if g["clic"]:
+		_clic(g["centro"])
+	dist = clampf(dist / g["zoom"], 5.0, 30.0)
+	yaw += rad_to_deg(g["ruota"])                                    # la mappa gira come le dita
+	pitch = clampf(pitch - g["inclina"] * 0.23, -88.0, -18.0)        # dita che salgono: vista più radente
+	_sposta(g["sposta"])
 
 func _sposta(rel: Vector2) -> void:
 	var dx := rel.x * dist * 0.0012
